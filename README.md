@@ -1,170 +1,177 @@
-[![Netlify Status](https://api.netlify.com/api/v1/badges/0c1f2cae-cb76-47c1-8632-86c7644d9257/deploy-status)](https://app.netlify.com/projects/csdeptuos/deploys)
-
 # CS Department Website
 
-> A fast, content-first site for the Computer Science Department, built with Astro. Beginner-friendly — follow the Quick Start to run the site locally.
+Website for the Computer Science Department, built with Astro. This README only
+covers cloning the repo and adding a new weekly timetable PDF.
 
-- Built with Astro + TypeScript
-- Content via Markdown/MDX and optional Decap CMS at /admin
-- Useful tools: searchable Timetable, CGPA Calculator, Resource Library
+The repo has one Git submodule: `timetable-parser/` (the Python PDF parser). You
+need it to turn a timetable PDF into the JSON the site reads.
 
-## Quick Start (Beginner Friendly)
+## 1. Clone and set up
 
-1. Install prerequisites
+You need:
 
-- Install Node (or Bun). We recommend Bun for speed: https://bun.sh
+- [Git](https://git-scm.com/)
+- [Bun](https://bun.sh) (recommended) or Node.js 20+
+- Python 3.10 or newer (tested with 3.14)
 
-2. Install dependencies (from the project root)
+Clone the repo **including the submodule**:
+
+```bash
+git clone --recurse-submodules https://github.com/Ta1al/cs-dept-website.git
+cd cs-dept-website
+```
+
+If you already cloned without `--recurse-submodules`, run:
+
+```bash
+git submodule update --init --recursive
+```
+
+Install the site dependencies and start the dev server:
 
 ```bash
 bun install
-```
-
-3. Start the dev server
-
-```bash
 bun dev
 ```
 
-4. Open the site
+Open http://localhost:4321. The timetable is at `/academics/timetable` and the
+room finder is at `/tools/room-finder`.
 
-- Visit http://localhost:4321
-- Edit files under src/pages or src/components and your changes will hot-reload
+## 2. Add a new timetable PDF
 
-5. Build a production version (optional)
+### 2.1 Put the PDF in `public/pdfs/`
 
-```bash
-bun build
-bun preview
-```
+Save the PDF as `public/pdfs/week<N>.pdf`, for example `week11.pdf`.
 
-## Project Structure
+Naming rules (the site relies on them):
 
-```text
-cs-dept-website/
-├─ public/                  # Static files served as-is
-│  └─ admin/                # Decap CMS (Git Gateway)
-├─ src/
-│  ├─ components/           # UI + tool components
-│  │  ├─ layout/            # Header, Footer, etc.
-│  │  ├─ tools/             # Thin wrappers for heavy tools
-│  │  ├─ CGPACalculator.astro (full component)
-│  │  └─ ResourceLibrary.astro (full component)
-│  ├─ content/              # Markdown/MDX + collections
-│  │  ├─ config.ts          # Zod schemas (news, events)
-│  │  └─ news/, events/     # Example entries
-│  ├─ layouts/              # Base page layout
-│  ├─ pages/                # Routes (e.g., /, /news, /events)
-│  │  └─ timetable.astro    # Searchable timetable
-│  ├─ styles/               # Global CSS
-│  └─ utils/                # Utilities (timetable utils, etc.)
-├─ package.json
-└─ netlify.toml             # Hosting config
-```
+- lowercase, no spaces
+- `week` followed by the week number, e.g. `week11.pdf`
+- the parsed file must match: `week11.pdf` → `public/parsed/week11.json`
 
-## Run and Contribute
+The timetable page lists every `public/parsed/*.json` file and shows the name as
+"Week N"; the room finder reads the week number from the filename. A file named
+anything else (e.g. `newweek.pdf`) will not show up correctly.
 
-Anyone can contribute. If you're new to GitHub, follow this simple flow:
-
-1. Fork the repo (on GitHub) and clone your fork to your computer.
-2. Create a branch for your change:
+### 2.2 Set up the parser (once)
 
 ```bash
-git checkout -b feat/my-change
+cd timetable-parser
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cd ..
 ```
 
-3. Make edits and run locally:
+`.venv` is git-ignored, so activating it will not dirty the repo. You can also run
+everything without activating by calling `timetable-parser/.venv/bin/python`.
+
+### 2.3 Parse the PDF
+
+Run this from the repo root:
 
 ```bash
-bun dev
+python timetable-parser/parse_timetable.py public/pdfs/week11.pdf \
+  -o public/parsed/week11.json \
+  --report /tmp/week11-report.json
 ```
 
-4. Format and lint before committing:
+- `-o` is the output file. **Always write to `public/parsed/`.** Without `-o` the
+  JSON is written next to the PDF (`public/pdfs/week11.json`), which the site does
+  not read.
+- `--report` writes a diagnostics report (page count, rooms, warnings, status).
+  It is only written when you pass it, and it should stay outside the repo.
+
+Check the report before going further:
+
+- `"status": "clean"` and `"warnings": 0` — good
+- `"status": "partial"` or any warnings — find out which sessions/rooms are
+  affected before continuing
+
+The generated JSON gets a `timestamp`. The timetable page defaults to the file
+with the newest timestamp, and the room finder defaults to the highest week
+number, so the week you just parsed becomes the default on both.
+
+## 3. Check the JSON output — do not skip this
+
+**The parser is heuristic and the output is often not fully correct.** PDFs are
+visual documents, not data, and timetable PDFs are especially messy: text wraps
+across lines, rows split across pages, cells merge, and the room column does not
+always line up cleanly. The parser guesses, and guesses can be wrong.
+
+Open `public/parsed/week<N>.json` and compare it against the PDF. At minimum:
+
+- **Count sessions per day.** Every column (`Monday` … `Saturday`) is an object of
+  rooms, each holding a list of sessions. Do the totals match the PDF?
+- **Check the first and last session of every day.** Wrapped text at the top or
+  bottom of a column is where splitting/merging goes wrong most often.
+- **Check wrapped entries.** A course/program/teacher written over several lines
+  must stay in one session. If you see half a title, or an extra session with no
+  time, the stitching failed.
+- **Check sessions split across page breaks.** The last row of a page often
+  continues at the top of the next page (usually Saturday, under `Online`). It
+  should appear once, with one time range.
+- **Check the room of every session.** The room comes from the row the session
+  sits in, not from nearby text. A wrong room is the most common silent error, and
+  it also breaks the room finder.
+- **Check `Online` columns.** Sessions in the `Online` column must have
+  `"room": "Online"`, not a physical room.
+- **Check times.** `start_time` / `end_time` are 24-hour `HH:MM`. Make sure start
+  is before end and the range matches the PDF.
+- **Check truncated fields.** If `course_truncated`, `program_truncated` or
+  `teacher_truncated` is `true`, the PDF's text was cut off (shown as `…`). The
+  value you see may be incomplete.
+- **Check for duplicates and missing sessions.** Compare against the PDF page by
+  page if the counts do not match.
+
+Then load the site locally and confirm in the UI:
+
+1. `bun dev` → `/academics/timetable`
+2. Select "Week N" in the timetable selector and scan each day.
+3. Open `/tools/room-finder` and look up a few rooms; the sessions and times must
+   match the PDF.
+
+If something is wrong:
+
+- Fix the JSON by hand (fine for a one-off bad room or time), or
+- Fix the parser in `timetable-parser/`, commit it in that repo, and then update
+  the submodule pointer here (`git add timetable-parser`).
+
+Never commit a PDF whose JSON you have not checked.
+
+## 4. Open the pull request
+
+Create a branch:
 
 ```bash
+git checkout -b timetable/week11
+```
+
+Add the PDF and its parsed JSON, then format the repo:
+
+```bash
+git add public/pdfs/week11.pdf public/parsed/week11.json
 bun run format
-bun run lint:fix
-```
-
-5. Commit with a clear message and push:
-
-```bash
 git add -A
-git commit -m "feat: brief description of your change"
-git push origin feat/my-change
+git commit -m "timetable: add week 11"
+git push origin timetable/week11
 ```
 
-6. Open a Pull Request on GitHub. Describe what you changed and why.
+Open the PR against `master` and include in the description:
 
-## Content: Markdown and MDX
+- the week number and where the PDF came from
+- session count per day, and the report `status` / warning count
+- what you checked manually (rooms, `Online` rows, page-break splits, times)
+- screenshots of the timetable page and room finder for the new week
+- anything the parser got wrong and how you corrected it
 
-- Add news: create a file under src/content/news with frontmatter (title, description, publishDate, category, featured, author).
-- Add events: create a file under src/content/events with frontmatter (title, description, date, time, optional endTime, location, type, registrationRequired, organizer, optional society, optional capacity).
-- Use .md for simple content and .mdx for interactive content (you can embed components in MDX).
+CI runs one check on your PR:
 
-## Admin (Decap CMS)
+- **Code quality** (`bun run format:check`, `bun run lint`, `bun run build`) — run
+  `bun run format` and `bun run lint:fix` locally until these pass.
 
-- Visit /admin for a lightweight CMS UI (Git Gateway).
-- Configure collections in public/admin/config.yml when ready to manage content through the CMS.
+Parsing is not done by CI. The parsed JSON must be in your PR, because it needs a
+human to check it against the PDF.
 
-### Local CMS (no Netlify Identity)
-
-We enabled Decap CMS local backend for easy local editing without logging in:
-
-- `public/admin/config.yml` has `local_backend: true` (writes to your local Git repo)
-- Start both the proxy and the dev server (use two terminals):
-
-```bash
-# Terminal A: start the Decap proxy (default port 8081)
-bun run cms:proxy
-
-# Terminal B: start Astro dev
-bun dev
-```
-
-Then open http://localhost:4321/admin — you shouldn’t be prompted to log in.
-
-Notes:
-
-- Editorial Workflow is not supported with the local backend (entries commit directly).
-- If port 8081 is busy, create a `.env` with `PORT=8082` and add to config.yml:
-
-  ```yaml
-  local_backend:
-  	url: http://localhost:8082/api/v1
-  ```
-
-  Then restart `bun run dev:cms`.
-
-## Useful Scripts
-
-```bash
-# Dev server
-bun dev
-
-# Build / Preview
-bun build
-bun preview
-
-# Formatting and linting
-bun run format
-bun run format:check
-bun run lint
-bun run lint:fix
-bun run check-format
-```
-
-## Troubleshooting
-
-- Port already in use: stop other dev servers or change the port via `bun dev -- --port 4322`.
-- Typescript/ESLint errors: run `bun run lint:fix` and check file paths, imports, and frontmatter blocks in .astro files.
-- CMS not saving: ensure you have write access (Git Gateway) and your `public/admin/config.yml` collections are set up.
-- Blank timetable: check public/parsed/\*.json exists and your dataset is selectable.
-
-## Code of Conduct
-
-Be respectful and constructive. Help beginners onboard. Use clear commit messages and focused Pull Requests.
-
----
-
-Maintained by CS students. Contributions are welcome!
+Do not commit the diagnostics report, your virtualenv, or any file outside
+`public/pdfs/` and `public/parsed/`.
